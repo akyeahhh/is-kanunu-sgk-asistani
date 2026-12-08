@@ -1,3 +1,4 @@
+import time
 from typing import Optional, Any
 from langchain_core.tools import tool
 from langchain_core.messages import SystemMessage, HumanMessage, ToolMessage
@@ -74,9 +75,16 @@ def arac_kidem_hesapla(
     """1475 Madde 14'e göre kıdem tazminatını, tavan kontrolünü ve net tutarı hesaplar. Tarihler 'YYYY-AA-GG' olmalıdır."""
     return hesapla_kidem_tazminati(ise_giris_tarihi, isten_cikis_tarihi, giydirilmis_brut_ucret)
 
-import time
 
-# 3. Ücretsiz Gemini API ile Dayanıklı (Retry + Fallback) Ajan
+# 3. Araç Listesi ve Ücretsiz Gemini API (Retry + Fallback)
+araclar = [
+    mevzuat_ara,
+    arac_ihbar_hesapla,
+    arac_yillik_izin_hesapla,
+    arac_fazla_mesai_hesapla,
+    arac_kidem_hesapla,
+]
+
 birincil_llm = ChatGoogleGenerativeAI(
     model="gemini-3.5-flash-lite",
     temperature=0,

@@ -74,17 +74,19 @@ def arac_kidem_hesapla(
     """1475 Madde 14'e göre kıdem tazminatını, tavan kontrolünü ve net tutarı hesaplar. Tarihler 'YYYY-AA-GG' olmalıdır."""
     return hesapla_kidem_tazminati(ise_giris_tarihi, isten_cikis_tarihi, giydirilmis_brut_ucret)
 
+import time
 
-# 3. Ücretsiz Gemini API ile Modern Tool-Calling Ajanı
-araclar = [
-    mevzuat_ara,
-    arac_ihbar_hesapla,
-    arac_yillik_izin_hesapla,
-    arac_fazla_mesai_hesapla,
-    arac_kidem_hesapla,
-]
-
-llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite", temperature=0)
+# 3. Ücretsiz Gemini API ile Dayanıklı (Retry + Fallback) Ajan
+birincil_llm = ChatGoogleGenerativeAI(
+    model="gemini-3.5-flash-lite",
+    temperature=0,
+    max_retries=2,
+)
+yedek_llm = ChatGoogleGenerativeAI(
+    model="gemini-3.5-flash",
+    temperature=0,
+    max_retries=2,
+)
 
 SYSTEM_PROMPT = """Sen, 4857 Sayılı İş Kanunu ve 5510 Sayılı SGK Mevzuatı konusunda temel operasyonel destek veren bir İK ve Mevzuat Asistanısın.
 1. Kavramsal sorular için mutlaka `mevzuat_ara` aracını kullan.
@@ -96,22 +98,34 @@ SYSTEM_PROMPT = """Sen, 4857 Sayılı İş Kanunu ve 5510 Sayılı SGK Mevzuatı
 
 
 class MevzuatAgent:
-    """LangChain sürüm değişikliklerinden etkilenmeyen hafif tool-calling ajanı."""
+    """LangChain sürüm değişikliklerinden etkilenmeyen, yoğunluk toleranslı ajan."""
 
-    def __init__(self, model, tools, system_prompt: str):
-        self.llm_with_tools = model.bind_tools(tools)
+    def __init__(self, primary_model, fallback_model, tools, system_prompt: str):
+        self.primary_with_tools = primary_model.bind_tools(tools)
+        self.fallback_with_tools = fallback_model.bind_tools(tools)
         self.tools_by_name = {t.name: t for t in tools}
         self.system_prompt = system_prompt
+
+    def _model_cagir(self, messages, config):
+        try:
+            return self.primary_with_tools.invoke(messages, config=config)
+        except Exception as e:
+            if "503" in str(e) or "UNAVAILABLE" in str(e) or "429" in str(e):
+                time.sleep(2)
+                return self.fallback_with_tools.invoke(messages, config=config)
+            raise
 
     def invoke(self, inputs: dict[str, Any], config: Optional[dict] = None) -> dict[str, str]:
         messages = [SystemMessage(content=self.system_prompt)]
         if inputs.get("chat_history"):
-            messages.extend(inputs["chat_history"])
+            history = list(inputs["chat_history"])
+            while history and not isinstance(history[0], HumanMessage):
+                history.pop(0)
+            messages.extend(history)
         messages.append(HumanMessage(content=inputs["input"]))
 
-        # En fazla 5 araç çağrısı turu
         for _ in range(5):
-            ai_msg = self.llm_with_tools.invoke(messages, config=config)
+            ai_msg = self._model_cagir(messages, config)
             messages.append(ai_msg)
 
             if not getattr(ai_msg, "tool_calls", None):
@@ -136,4 +150,4 @@ class MevzuatAgent:
         return {"output": "İşlem adım sınırına ulaştı, lütfen sorunuzu biraz daha netleştirerek tekrar deneyin."}
 
 
-agent_executor = MevzuatAgent(llm, araclar, SYSTEM_PROMPT)
+agent_executor = MevzuatAgent(birincil_llm, yedek_llm, araclar, SYSTEM_PROMPT)
